@@ -56,4 +56,5 @@ dkms.conf
 
 # My additions
 c/orderbook
-.DS_Storec
+.DS_Store
+
