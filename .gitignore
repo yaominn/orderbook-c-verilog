@@ -58,3 +58,4 @@ dkms.conf
 c/orderbook
 .DS_Store
 
+!tests/*.out
