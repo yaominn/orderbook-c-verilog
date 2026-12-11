@@ -26,7 +26,6 @@
 #define MAX_QTY    ((1 << 23) - 1)  // 8,388,607
 #define MAX_LINE   256
 
-// A level's total is at most MAX_ORDERS * MAX_QTY, so it can never overflow.
 _Static_assert((long long)MAX_ORDERS * MAX_QTY <= INT_MAX,
                "level total could overflow int");
 
@@ -55,8 +54,6 @@ level *bids = NULL;
 level *asks = NULL;
 order *orders[MAX_ORDERS];
 
-//bid: higher price is better , comes first
-//ask: lower price is better, comes first
 
 //Helper functions
 int parse_num(const char *s, long long min, long long max, long long *out);
@@ -81,8 +78,6 @@ int main(void)
     {
         char type[10];
 
-        // line longer than the buffer: throw away the rest of it and treat
-        // the whole line as invalid (no valid message is this long)
         if (strchr(line, '\n') == NULL && !feof(stdin))
         {
             int c;
@@ -92,28 +87,22 @@ int main(void)
             print_bbo();
             continue;
         }
-
-        // read just the first word, skip blank lines
         if (sscanf(line, "%9s", type) != 1)
         {
             continue;
         }
 
-        // numbers are read as words first, then checked by parse_num, so a
-        // number too big for its field is rejected instead of wrapping around
         char w_id[32], w_price[32], w_qty[32];
         long long id, price, qty;
 
         if (strcmp(type, "ADD") == 0)
         {
             char side_word[10];
-            // %*s skips the word "ADD" we already read
             if (sscanf(line, "%*s %31s %9s %31s %31s", w_id, side_word, w_price, w_qty) == 4
                 && parse_num(w_id, 0, MAX_ORDERS - 1, &id)
                 && parse_num(w_price, 1, MAX_PRICE, &price)
                 && parse_num(w_qty, 1, MAX_QTY, &qty))
             {
-                // only exactly BUY or SELL is accepted
                 if (strcmp(side_word, "BUY") == 0)
                 {
                     add_order((int)id, 'B', (uint32_t)price, (int)qty);
@@ -141,8 +130,6 @@ int main(void)
                 execute_order((int)id, (int)qty);
             }
         }
-        // unknown message type: book unchanged, but still print a line
-
         print_bbo();
     }
 
@@ -151,8 +138,6 @@ int main(void)
     return 0;
 }
 
-// Read a whole word as a base-10 number in [min, max].
-// Returns 1 and sets *out on success; 0 if it isn't a number or is out of range.
 int parse_num(const char *s, long long min, long long max, long long *out)
 {
     char *end;
@@ -175,7 +160,6 @@ int comes_before(char side, uint32_t a, uint32_t b)
     return a < b;
 }
 
-//malloc a new level
 level *new_level(uint32_t price)
 {
     level *L = malloc(sizeof(level));
@@ -205,7 +189,7 @@ level *find_or_create_level(char side, uint32_t price)
     {
         front = asks;
     }
-    //case 1: empty, new level is the only one
+
     if (front == NULL)
     {
         level *L = new_level(price);
@@ -219,13 +203,11 @@ level *find_or_create_level(char side, uint32_t price)
         }
         return L;
     }
-    //already exists at the front, then just reuse
+
     if (front->price == price)
     {
         return front;
     }
-
-    //case 2: new best price comes , insert it at the front
     if (comes_before(side, price, front->price))
     {
         level *L = new_level(price);
@@ -241,10 +223,8 @@ level *find_or_create_level(char side, uint32_t price)
         }
         return L;
     }
-    //case 3: walk through the list , then check the level after each step , then insert accordingly
     for (level *ptr = front; ptr != NULL; ptr = ptr->next)
     {
-        //new levels goes to the end
         if (ptr->next == NULL)
         {
             level *L = new_level(price);
@@ -252,14 +232,11 @@ level *find_or_create_level(char side, uint32_t price)
             L->prev = ptr;
             return L;
         }
-
-        //already exists further, then reuse
         if (ptr->next->price == price)
         {
             return ptr->next;
         }
 
-        //new level is in between
         if (comes_before(side, price, ptr->next->price))
         {
             level *L = new_level(price);
@@ -299,62 +276,61 @@ void add_order(int id, char side, uint32_t price, int qty)
     o->next = NULL;
     if (L->tail != NULL)
     {
-        L->tail->next = o;// old last order -> new order
+        L->tail->next = o;
     }
     else
     {
-        L->head = o;//new order is the front
+        L->head = o;
     }
     L->tail = o;
 
-    L->total += qty; //keeping count for level's total
-    orders[id] = o;//so cancel/execute functions can find it by its id
+    L->total += qty; 
+    orders[id] = o;
 
 }
 
 //removal funcs
 void remove_order(order *o)
 {
-    level *L = o->level;   // the level pointer ->  straight to its row
+    level *L = o->level; 
 
     if (o->prev != NULL)
     {
-        o->prev->next = o->next; // left neighbour skips over o
+        o->prev->next = o->next; 
     }
     else
     {
-        L->head = o->next;  // o was the front: next order becomes the front
+        L->head = o->next;  
     }
 
     if (o->next != NULL)
     {
-        o->next->prev = o->prev; // right neighbour skips back over o
+        o->next->prev = o->prev; 
     }
     else
     {
-        L->tail = o->prev;   // o was the back: previous order becomes the back
+        L->tail = o->prev; 
     }
 
-    L->total -= o->qty;       // its shares are no longer waiting here
-    orders[o->id] = NULL;     // the ID is free again
+    L->total -= o->qty;      
+    orders[o->id] = NULL;     
 
-    if (L->head == NULL)      // the line is now empty...
+    if (L->head == NULL)   
     {
-        remove_level(L, o->side); // ...so the price level goes too
+        remove_level(L, o->side);
     }
 
-    free(o);             // LAST: the lines above still read o's fields
+    free(o);
 }
 
 void remove_level(level *L, char side)
 {
     if (L->prev != NULL)
     {
-        L->prev->next = L->next; // better level skips over L
+        L->prev->next = L->next;
     }
     else
     {
-        // L was the best level: move this side's front
         if (side == 'B')
         {
             bids = L->next;
@@ -367,14 +343,12 @@ void remove_level(level *L, char side)
 
     if (L->next != NULL)
     {
-        L->next->prev = L->prev; // worse level points back past L
+        L->next->prev = L->prev; 
     }
-    // no else, the level lists have no tail marker
 
     free(L);
 }
 
-// CANCEL, take an order off the book completely
 void cancel_order(int id)
 {
     if (id < 0 || id >= MAX_ORDERS || orders[id] == NULL)
@@ -384,7 +358,6 @@ void cancel_order(int id)
     remove_order(orders[id]);
 }
 
-// EXECUTE, some or all of an order's shares traded
 void execute_order(int id, int qty)
 {
     if (id < 0 || id >= MAX_ORDERS || orders[id] == NULL
@@ -397,19 +370,15 @@ void execute_order(int id, int qty)
 
     if (qty >= o->qty)
     {
-        // fully filled:nothing left waiting, so it leaves the book
         remove_order(o);
     }
     else
     {
-        // partly filled:it keeps its place in line, just with fewer shares
         o->qty -= qty;
         o->level->total -= qty;
     }
 }
 
-//print: best bid price , its total , best ask price , its total
-//lists are sorted, so the best level simply at the front
 void print_bbo(void)
 {
     if (bids != NULL)
@@ -431,7 +400,6 @@ void print_bbo(void)
     }
 }
 
-//Need to free every level and every order
 void free_side(level *L)
 {
     while (L != NULL)
@@ -439,11 +407,11 @@ void free_side(level *L)
         order *o = L->head;
         while (o != NULL)
         {
-            order *next_o = o->next; //save before free
+            order *next_o = o->next; 
             free(o);
             o = next_o;
         }
-        level *next_L = L->next; //save before free
+        level *next_L = L->next; 
         free(L);
         L = next_L;
     }
