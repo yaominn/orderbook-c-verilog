@@ -8,6 +8,7 @@
 // (0 0 for a side with no orders). Prices are integers in cents.
 // Invalid or unknown messages leave the book unchanged but still print a
 // line, so output line N always matches input line N.
+
 #include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -54,21 +55,20 @@ level *bids = NULL;
 level *asks = NULL;
 order *orders[MAX_ORDERS];
 
-
-//Helper functions
+// Helper functions
 int parse_num(const char *s, long long min, long long max, long long *out);
 int comes_before(char side, uint32_t a, uint32_t b);
 level *new_level(uint32_t price);
 level *find_or_create_level(char side, uint32_t price);
 void remove_order(order *o);
 void remove_level(level *L, char side);
+void free_side(level *L);
 
-//Message functions
+// Message functions
 void add_order(int id, char side, uint32_t price, int qty);
 void cancel_order(int id);
 void execute_order(int id, int qty);
 void print_bbo(void); // prints best bid + best ask after each line
-void free_side(level *L);
 
 int main(void)
 {
@@ -77,7 +77,8 @@ int main(void)
     while (fgets(line, sizeof line, stdin) != NULL)
     {
         char type[10];
-
+        // line too long for the buffer: skip the rest of it and treat the
+        // whole line as invalid, so it isn't read as two messages
         if (strchr(line, '\n') == NULL && !feof(stdin))
         {
             int c;
@@ -91,7 +92,8 @@ int main(void)
         {
             continue;
         }
-
+        // read numbers as text first: %d would silently wrap a huge number
+        // into a wrong value, but parse_num rejects it instead
         char w_id[32], w_price[32], w_qty[32];
         long long id, price, qty;
 
@@ -137,7 +139,8 @@ int main(void)
     free_side(asks);
     return 0;
 }
-
+//Converts word s to a number in [min,max]
+//Returns 1 and stores it in *out, or 0 if s isn't a valid number in range.
 int parse_num(const char *s, long long min, long long max, long long *out)
 {
     char *end;
@@ -176,7 +179,6 @@ level *new_level(uint32_t price)
     L->next = NULL;
     return L;
 }
-
 
 level *find_or_create_level(char side, uint32_t price)
 {
@@ -248,9 +250,7 @@ level *find_or_create_level(char side, uint32_t price)
         }
     }
     return NULL;
-
 }
-
 
 void add_order(int id, char side, uint32_t price, int qty)
 {
@@ -284,38 +284,37 @@ void add_order(int id, char side, uint32_t price, int qty)
     }
     L->tail = o;
 
-    L->total += qty; 
+    L->total += qty;
     orders[id] = o;
-
 }
 
-//removal funcs
+// Removal functions
 void remove_order(order *o)
 {
-    level *L = o->level; 
+    level *L = o->level;
 
     if (o->prev != NULL)
     {
-        o->prev->next = o->next; 
+        o->prev->next = o->next;
     }
     else
     {
-        L->head = o->next;  
+        L->head = o->next;
     }
 
     if (o->next != NULL)
     {
-        o->next->prev = o->prev; 
+        o->next->prev = o->prev;
     }
     else
     {
-        L->tail = o->prev; 
+        L->tail = o->prev;
     }
 
-    L->total -= o->qty;      
-    orders[o->id] = NULL;     
+    L->total -= o->qty;
+    orders[o->id] = NULL;
 
-    if (L->head == NULL)   
+    if (L->head == NULL)
     {
         remove_level(L, o->side);
     }
@@ -343,7 +342,7 @@ void remove_level(level *L, char side)
 
     if (L->next != NULL)
     {
-        L->next->prev = L->prev; 
+        L->next->prev = L->prev;
     }
 
     free(L);
@@ -407,11 +406,11 @@ void free_side(level *L)
         order *o = L->head;
         while (o != NULL)
         {
-            order *next_o = o->next; 
+            order *next_o = o->next;
             free(o);
             o = next_o;
         }
-        level *next_L = L->next; 
+        level *next_L = L->next;
         free(L);
         L = next_L;
     }
