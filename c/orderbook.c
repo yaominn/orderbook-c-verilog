@@ -27,6 +27,10 @@
 #define MAX_QTY    ((1 << 23) - 1)  // 8,388,607
 #define MAX_LINE   256
 
+#define MSG_VALID    1   // m is filled in: apply it
+#define MSG_INVALID  0   // bad message: book unchanged, still print a line
+#define MSG_END     -1   // no more input
+
 _Static_assert((long long)MAX_ORDERS * MAX_QTY <= INT_MAX,
                "level total could overflow int");
 
@@ -51,6 +55,16 @@ typedef struct level
     struct level *next;
 } level;
 
+typedef struct
+{
+    char type;
+    int id;
+    char side;
+    uint32_t price;
+    int qty;
+} message;
+
+
 level *bids = NULL;
 level *asks = NULL;
 order *orders[MAX_ORDERS];
@@ -70,13 +84,40 @@ void cancel_order(int id);
 void execute_order(int id, int qty);
 void print_bbo(void); // prints best bid + best ask after each line
 
+//decoder functions 
+int read_text_message(message *m);
+void apply_message(const message *m);
+
 int main(void)
+{
+    message m;
+    int result;
+
+    while ((result = read_text_message(&m)) != MSG_END)
+    {
+        if (result == MSG_VALID)
+        {
+            apply_message(&m);
+        }
+        print_bbo();
+    }
+
+    free_side(bids);
+    free_side(asks);
+    return 0;
+}
+
+int read_text_message(message *m)
 {
     char line[MAX_LINE];
 
-    while (fgets(line, sizeof line, stdin) != NULL)
+    while (1)
     {
-        char type[10];
+        if (fgets(line, sizeof line, stdin) == NULL)
+        {
+            return MSG_END;
+        }
+
         // line too long for the buffer: skip the rest of it and treat the
         // whole line as invalid, so it isn't read as two messages
         if (strchr(line, '\n') == NULL && !feof(stdin))
@@ -85,13 +126,15 @@ int main(void)
             while ((c = getchar()) != '\n' && c != EOF)
             {
             }
-            print_bbo();
-            continue;
+            return MSG_INVALID;
         }
+
+        char type[10];
         if (sscanf(line, "%9s", type) != 1)
         {
-            continue;
+            continue;   // blank line: skip it, print nothing
         }
+
         // read numbers as text first: %d would silently wrap a huge number
         // into a wrong value, but parse_num rejects it instead
         char w_id[32], w_price[32], w_qty[32];
@@ -107,38 +150,71 @@ int main(void)
             {
                 if (strcmp(side_word, "BUY") == 0)
                 {
-                    add_order((int)id, 'B', (uint32_t)price, (int)qty);
+                    m->side = 'B';
                 }
                 else if (strcmp(side_word, "SELL") == 0)
                 {
-                    add_order((int)id, 'S', (uint32_t)price, (int)qty);
+                    m->side = 'S';
                 }
+                else
+                {
+                    return MSG_INVALID;   // side must be exactly BUY or SELL
+                }
+                m->type = 'A';
+                m->id = (int)id;
+                m->price = (uint32_t)price;
+                m->qty = (int)qty;
+                return MSG_VALID;
             }
+            return MSG_INVALID;
         }
-        else if (strcmp(type, "CANCEL") == 0)
+
+        if (strcmp(type, "CANCEL") == 0)
         {
             if (sscanf(line, "%*s %31s", w_id) == 1
                 && parse_num(w_id, 0, MAX_ORDERS - 1, &id))
             {
-                cancel_order((int)id);
+                m->type = 'X';
+                m->id = (int)id;
+                return MSG_VALID;
             }
+            return MSG_INVALID;
         }
-        else if (strcmp(type, "EXECUTE") == 0)
+
+        if (strcmp(type, "EXECUTE") == 0)
         {
             if (sscanf(line, "%*s %31s %31s", w_id, w_qty) == 2
                 && parse_num(w_id, 0, MAX_ORDERS - 1, &id)
                 && parse_num(w_qty, 1, MAX_QTY, &qty))
             {
-                execute_order((int)id, (int)qty);
+                m->type = 'E';
+                m->id = (int)id;
+                m->qty = (int)qty;
+                return MSG_VALID;
             }
+            return MSG_INVALID;
         }
-        print_bbo();
-    }
 
-    free_side(bids);
-    free_side(asks);
-    return 0;
+        return MSG_INVALID;   // unknown message type
+    }
 }
+
+void apply_message(const message *m)
+{
+    if (m->type == 'A')
+    {
+        add_order(m->id, m->side, m->price, m->qty);
+    }
+    else if (m->type == 'X')
+    {
+        cancel_order(m->id);
+    }
+    else if (m->type == 'E')
+    {
+        execute_order(m->id, m->qty);
+    }
+}
+
 //Converts word s to a number in [min,max]
 //Returns 1 and stores it in *out, or 0 if s isn't a valid number in range.
 int parse_num(const char *s, long long min, long long max, long long *out)
