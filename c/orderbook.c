@@ -1,13 +1,17 @@
 // orderbook.c: limit order book
 //
-// Reads one message per line from stdin, e.g.
+// Text input (default): one message per line on stdin, e.g.
 //     ADD 1 BUY 10000 300
 //     CANCEL 4
 //     EXECUTE 1 300
-// After every non-blank line, prints:  bid_price bid_qty ask_price ask_qty
+// Binary input (--binary): length-prefixed messages, as written by
+// tools/encode.py (see that file for the byte layout).
+//
+// After every message (every non-blank line in text mode), prints:
+//     bid_price bid_qty ask_price ask_qty
 // (0 0 for a side with no orders). Prices are integers in cents.
 // Invalid or unknown messages leave the book unchanged but still print a
-// line, so output line N always matches input line N.
+// line, so output line N always matches input message N.
 
 #include <errno.h>
 #include <inttypes.h>
@@ -33,6 +37,10 @@
 
 _Static_assert((long long)MAX_ORDERS * MAX_QTY <= INT_MAX,
                "level total could overflow int");
+_Static_assert(MAX_LINE == 256,
+               "the %255s widths in read_text_message assume MAX_LINE is 256");
+_Static_assert(MAX_ORDERS == 256,
+               "binary ID is one byte: read_binary_message assumes 0..255 are all valid");
 
 typedef struct order
 {
@@ -86,15 +94,41 @@ void print_bbo(void); // prints best bid + best ask after each line
 
 //decoder functions 
 int read_text_message(message *m);
+int read_binary_message(message *m);
 void apply_message(const message *m);
 
-int main(void)
+int main(int argc, char *argv[])
 {
+    // no argument = text input; --binary = binary input
+    int binary = 0;
+    if (argc == 2 && strcmp(argv[1], "--binary") == 0)
+    {
+        binary = 1;
+    }
+    else if (argc != 1)
+    {
+        fprintf(stderr, "Usage: %s [--binary] < input\n", argv[0]);
+        return 1;
+    }
+
     message m;
     int result;
 
-    while ((result = read_text_message(&m)) != MSG_END)
+    while (1)
     {
+        if (binary)
+        {
+            result = read_binary_message(&m);
+        }
+        else
+        {
+            result = read_text_message(&m);
+        }
+
+        if (result == MSG_END)
+        {
+            break;
+        }
         if (result == MSG_VALID)
         {
             apply_message(&m);
@@ -136,14 +170,17 @@ int read_text_message(message *m)
         }
 
         // read numbers as text first: %d would silently wrap a huge number
-        // into a wrong value, but parse_num rejects it instead
-        char w_id[32], w_price[32], w_qty[32];
+        // into a wrong value, but parse_num rejects it instead.
+        // Word buffers are line-sized so no word can be cut short: a cut word
+        // would spill into the next field (e.g. a long zero-padded price
+        // becoming price + qty).
+        char w_id[MAX_LINE], w_price[MAX_LINE], w_qty[MAX_LINE];
         long long id, price, qty;
 
         if (strcmp(type, "ADD") == 0)
         {
             char side_word[10];
-            if (sscanf(line, "%*s %31s %9s %31s %31s", w_id, side_word, w_price, w_qty) == 4
+            if (sscanf(line, "%*s %255s %9s %255s %255s", w_id, side_word, w_price, w_qty) == 4
                 && parse_num(w_id, 0, MAX_ORDERS - 1, &id)
                 && parse_num(w_price, 1, MAX_PRICE, &price)
                 && parse_num(w_qty, 1, MAX_QTY, &qty))
@@ -171,7 +208,7 @@ int read_text_message(message *m)
 
         if (strcmp(type, "CANCEL") == 0)
         {
-            if (sscanf(line, "%*s %31s", w_id) == 1
+            if (sscanf(line, "%*s %255s", w_id) == 1
                 && parse_num(w_id, 0, MAX_ORDERS - 1, &id))
             {
                 m->type = 'X';
@@ -183,7 +220,7 @@ int read_text_message(message *m)
 
         if (strcmp(type, "EXECUTE") == 0)
         {
-            if (sscanf(line, "%*s %31s %31s", w_id, w_qty) == 2
+            if (sscanf(line, "%*s %255s %255s", w_id, w_qty) == 2
                 && parse_num(w_id, 0, MAX_ORDERS - 1, &id)
                 && parse_num(w_qty, 1, MAX_QTY, &qty))
             {
@@ -198,6 +235,69 @@ int read_text_message(message *m)
         return MSG_INVALID;   // unknown message type
     }
 }
+
+int read_binary_message(message *m)
+{
+    int len = getchar();
+    if (len == EOF)
+    {
+        return MSG_END;
+    }
+
+    // read the whole message first, so a bad one is skipped completely
+    unsigned char b[255];
+    if (fread(b, 1, len, stdin) != (size_t)len)
+    {
+        return MSG_INVALID;   // input ended partway through a message
+    }
+    if (len == 0)
+    {
+        return MSG_INVALID;   // no type byte
+    }
+
+    if (b[0] == 'A' && len == 10)
+    {
+        // cast to uint32_t before shifting: b[3] << 24 on a plain int
+        // overflows when b[3] >= 128, which is undefined behaviour
+        uint32_t price = (uint32_t)b[3] << 24 | (uint32_t)b[4] << 16
+                       | (uint32_t)b[5] << 8 | b[6];
+        int qty = b[7] << 16 | b[8] << 8 | b[9];
+
+        if ((b[2] != 'B' && b[2] != 'S') || price == 0 || qty < 1 || qty > MAX_QTY)
+        {
+            return MSG_INVALID;
+        }
+        m->type = 'A';
+        m->id = b[1];         // one byte is always 0..255, a valid ID
+        m->side = (char)b[2];
+        m->price = price;
+        m->qty = qty;
+        return MSG_VALID;
+    }
+
+    if (b[0] == 'X' && len == 2)
+    {
+        m->type = 'X';
+        m->id = b[1];
+        return MSG_VALID;
+    }
+
+    if (b[0] == 'E' && len == 5)
+    {
+        int qty = b[2] << 16 | b[3] << 8 | b[4];
+        if (qty < 1 || qty > MAX_QTY)
+        {
+            return MSG_INVALID;
+        }
+        m->type = 'E';
+        m->id = b[1];
+        m->qty = qty;
+        return MSG_VALID;
+    }
+
+    return MSG_INVALID;   // unknown type, or wrong length for its type
+}
+
 
 void apply_message(const message *m)
 {
