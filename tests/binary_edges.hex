@@ -1,0 +1,18 @@
+# Binary-only edge cases: messages the encoder can't produce.
+# One message per line: length byte, type byte, then the fields.
+
+0a 41 01 42 80 00 00 01 00 00 05   # ADD 1 BUY, price 0x80000001 (top bit set), qty 5
+0a 41 02 53 ff ff ff ff 00 00 07   # ADD 2 SELL, price 0xffffffff (largest), qty 7
+03 41 01 42                        # 'A' but length 3, not 10: invalid
+00                                 # length 0, no type byte: invalid
+02 5a 05                           # unknown type 'Z': skipped using its length
+01 3f                              # '?', the encoder's BAD message: invalid
+03 58 01 00                        # 'X' but length 3, not 2: invalid
+05 45 01 00 00 00                  # EXECUTE 1, qty 0: invalid
+05 45 01 80 00 00                  # EXECUTE 1, qty 8388608 (one past the limit): invalid
+0a 41 03 62 00 00 27 10 00 00 01   # ADD 3, side 'b' (lowercase): invalid
+0a 41 03 42 00 00 00 00 00 00 01   # ADD 3 BUY, price 0: invalid
+0a 41 ff 42 80 00 00 02 7f ff ff   # ADD 255 BUY, price 0x80000002, qty 8388607 (largest ID and qty)
+02 58 ff                           # CANCEL 255
+05 45 01 00 00 05                  # EXECUTE 1, qty 5: full fill, bid side empties
+0a 41 04 42 00 00                  # ADD cut off by the end of input: invalid

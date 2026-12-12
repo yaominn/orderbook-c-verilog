@@ -57,5 +57,6 @@ dkms.conf
 # My additions
 c/orderbook
 .DS_Store
-
 !tests/*.out
+!tests/*.hex
+
