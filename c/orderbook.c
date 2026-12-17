@@ -12,6 +12,14 @@
 // (0 0 for a side with no orders). Prices are integers in cents.
 // Invalid or unknown messages leave the book unchanged but still print a
 // line, so output line N always matches input message N.
+//
+// Decode mode (--decode): reads binary input and prints each decoded
+// message instead of updating the book, one line per message:
+//     A <id> <side> <price> <qty>
+//     X <id>
+//     E <id> <qty>
+//     INVALID
+// This is the reference output for the Verilog parser's testbench.
 
 #include <errno.h>
 #include <inttypes.h>
@@ -96,18 +104,26 @@ void print_bbo(void); // prints best bid + best ask after each line
 int read_text_message(message *m);
 int read_binary_message(message *m);
 void apply_message(const message *m);
+void print_message(const message *m); // prints the decoded fields (--decode)
 
 int main(int argc, char *argv[])
 {
-    // no argument = text input; --binary = binary input
+    // no argument = text input; --binary = binary input;
+    // --decode = binary input, print each decoded message instead of the book
     int binary = 0;
+    int decode = 0;
     if (argc == 2 && strcmp(argv[1], "--binary") == 0)
     {
         binary = 1;
     }
+    else if (argc == 2 && strcmp(argv[1], "--decode") == 0)
+    {
+        binary = 1;
+        decode = 1;
+    }
     else if (argc != 1)
     {
-        fprintf(stderr, "Usage: %s [--binary] < input\n", argv[0]);
+        fprintf(stderr, "Usage: %s [--binary | --decode] < input\n", argv[0]);
         return 1;
     }
 
@@ -128,6 +144,19 @@ int main(int argc, char *argv[])
         if (result == MSG_END)
         {
             break;
+        }
+        if (decode)
+        {
+            // print what was decoded; don't touch the book
+            if (result == MSG_VALID)
+            {
+                print_message(&m);
+            }
+            else
+            {
+                printf("INVALID\n");
+            }
+            continue;
         }
         if (result == MSG_VALID)
         {
@@ -312,6 +341,24 @@ void apply_message(const message *m)
     else if (m->type == 'E')
     {
         execute_order(m->id, m->qty);
+    }
+}
+
+// Prints one decoded message on one line. Only the fields that the message
+// type uses are printed, so leftover values from an earlier message never show.
+void print_message(const message *m)
+{
+    if (m->type == 'A')
+    {
+        printf("A %d %c %" PRIu32 " %d\n", m->id, m->side, m->price, m->qty);
+    }
+    else if (m->type == 'X')
+    {
+        printf("X %d\n", m->id);
+    }
+    else if (m->type == 'E')
+    {
+        printf("E %d %d\n", m->id, m->qty);
     }
 }
 
