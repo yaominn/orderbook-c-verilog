@@ -4,7 +4,7 @@ A limit order book that rebuilds the best bid and best ask from a stream of orde
 
 Trading firms rebuild order books like this from exchange market data feeds, and the fastest do it in FPGA hardware. This project is a small version of that pipeline, built from the data structures up.
 
-**Status:** the C version is complete for text and binary input. It passes 15 hand-written test runs and 200,000 random messages checked against a second implementation. The Verilog version is next.
+**Status:** the C version is complete for text and binary input. It passes 15 hand-written test runs and 200,000 random messages checked against a second implementation. The Verilog parser decodes every sample file exactly as the C decoder does. Verilog top-of-book logic is next.
 
 ## Build and run
 
@@ -23,6 +23,23 @@ To run on binary input, encode a text file first:
 ```bash
 python3 ../tools/encode.py < ../tests/basic.in | ./orderbook --binary
 ```
+
+To print each decoded binary message instead of the book (the reference output for the Verilog parser):
+
+```bash
+python3 ../tools/encode.py < ../tests/basic.in | ./orderbook --decode
+```
+
+```
+A 1 B 10000 300
+A 2 S 10005 200
+A 3 B 10000 100
+A 4 B 10002 50
+X 4
+E 1 300
+```
+
+Each line is one message: `A id side price qty`, `X id`, `E id qty`, or `INVALID`.
 
 ## Input
 
@@ -155,6 +172,49 @@ It runs 100 seeds of 2,000 messages each. As a check that it finds real bugs, on
 
 The program is built with AddressSanitizer and UndefinedBehaviorSanitizer, set to stop at the first error (`-fno-sanitize-recover=all`), so memory errors and undefined behaviour make a test fail even when the output happens to look right.
 
+## Verilog parser (`hw/parser.v`)
+
+The parser is the hardware version of `read_binary_message`. It takes the binary messages one byte per clock cycle and decodes them into fields.
+
+```
+in[7:0] ──► [ parser ] ──► msg_valid / msg_invalid   (1 for one cycle when a message ends)
+                      ──► msg_type, msg_id, msg_side, msg_price, msg_qty
+```
+
+The state machine has two states:
+
+- **LEN** reads a message's length byte, saves it, and resets a position counter.
+- **BODY** counts through the next `len` bytes. Each byte goes into its field by position (position 0 is the type, 1 is the ID, and so on), the same layout as `b[]` in the C reader. Multi-byte fields are shifted in a byte at a time, most significant first.
+
+On the last byte the parser checks the message with the same rules as the C reader and pulses `msg_valid` or `msg_invalid` for one cycle. A length byte of 0 pulses `msg_invalid` straight away. Because every message starts with its length, the parser stays lined up with the next message even after an unknown or malformed one, so it needs no error-recovery state.
+
+A message takes `len + 1` clock cycles: one for the length byte and one per byte after it. An ADD takes 11 cycles, an EXECUTE 6 and a CANCEL 3.
+
+The counting is done by the position counter rather than by one state per byte, so the state machine stays at two states however long a message is.
+
+### Testing the parser
+
+`hw/tb_parser.v` reads a binary file, feeds it into the parser one byte per clock, and writes one line per message in the same format as `orderbook --decode`. Run from the top folder (needs [Icarus Verilog](https://steveicarus.github.io/iverilog/)):
+
+```bash
+mkdir -p hw/out
+iverilog -g2012 -o hw/sim hw/tb_parser.v hw/parser.v
+vvp -n hw/sim +in=data/edge_cases.bin +out=hw/out/edge_cases.txt
+diff data/edge_cases.decode hw/out/edge_cases.txt && echo MATCH
+```
+
+`data/` holds three inputs, each with the C decoder's output beside it:
+
+| File | What it covers |
+| --- | --- |
+| `edge_cases` | Ordinary ADD, CANCEL and EXECUTE messages |
+| `binary_edges` | Wrong lengths, a zero length, an unknown type, a message cut off at the end of the file |
+| `random_1000` | 1,000 random messages |
+
+The parser's output matches the C decoder on all three. If the file ends in the middle of a message, the testbench prints `INVALID`, as the C reader does.
+
+The simulation also writes `hw/parser.vcd`, which can be opened in GTKWave or [Surfer](https://surfer-project.org) to see the state, position counter and fields change clock by clock.
+
 ## Repository layout
 
 ```
@@ -166,8 +226,9 @@ tools/random_messages.py  random messages for make fuzz
 tools/reference.py        the simple second order book for make fuzz
 tools/fuzz.sh             runs the random differential tests
 tests/                    test inputs (.in, .hex), expected outputs (.out), run_tests.sh
-hw/                       Verilog version (next)
-data/                     large generated inputs (next)
+hw/parser.v               Verilog parser for the binary messages
+hw/tb_parser.v            its testbench: output must match orderbook --decode
+data/                     sample binary inputs (.bin) and the C decoder's output (.decode)
 ```
 
 ## Roadmap
