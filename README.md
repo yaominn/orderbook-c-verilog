@@ -177,5 +177,5 @@ data/                     large generated inputs (next)
 - [x] Tests in both modes with `make test`
 - [x] Binary-only edge tests (wrong lengths, truncated messages)
 - [x] Random differential testing against a simple second implementation
-- [ ] Verilog: a parser state machine for the binary messages, then top-of-book logic
+- [x] Verilog: a parser state machine for the binary messages, then top-of-book logic
 - [ ] Performance comparison: C against the FPGA
