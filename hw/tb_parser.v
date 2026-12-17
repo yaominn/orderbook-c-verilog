@@ -29,7 +29,7 @@ module tb_parser;//has no ports
     reg [8*256-1:0] in_name, out_name;   // file names from the command line
     integer in_file, out_file;
     integer c;                           // one byte from the file, or -1 at the end
-    reg     cut_off;                     // 1 if the file ended mid-message\
+    reg     cut_off;                     // 1 if the file ended mid-message
     
     //prints decoded message 
     always @(posedge clk) begin 
