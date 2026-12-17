@@ -60,3 +60,7 @@ c/orderbook
 !tests/*.out
 !tests/*.hex
 
+# Simulation output
+hw/sim
+hw/out/
+*.vcd
