@@ -240,5 +240,5 @@ data/                     sample binary inputs (.bin) and the C decoder's output
 - [x] Random differential testing against a simple second implementation
 - [x] `--decode` mode: prints each decoded binary message, as the reference for the Verilog parser
 - [x] Verilog parser for the binary messages, checked against `--decode`
-- [ ] Verilog top-of-book logic
+- [x] Verilog top-of-book logic
 - [ ] Performance comparison: C against the FPGA
