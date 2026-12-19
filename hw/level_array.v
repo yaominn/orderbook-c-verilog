@@ -21,13 +21,15 @@ module level_array #(
     reg [30:0] total [0:N-1];
 
     reg [N-1:0] ahead, match, zero;
+
+    wire [30:0] amt31 = {7'd0, amt};   // amt widened to a level total's width
     integer i;
 
     always @(*) begin
         for (i = 0; i < N; i = i + 1) begin
             ahead[i] = occ[i] && (IS_BID ? price[i] > p : price[i] < p);
             match[i] = occ[i] && price[i] == p;
-            zero[i]  = match[i] && total[i] == amt;
+            zero[i]  = match[i] && total[i] == amt31;
         end
     end
 
@@ -45,13 +47,13 @@ module level_array #(
 
             for (i = 0; i < N; i = i + 1) begin
                 if (is_add && any_match) begin                    // add to existing level
-                    if (match[i]) total[i] <= total[i] + amt;
+                    if (match[i]) total[i] <= total[i] + amt31;
                 end
                 else if (is_add) begin                            // insert new level
                     if (!ahead[i] && (i == 0 || ahead[i-1])) begin
                         occ[i]   <= 1'b1;
                         price[i] <= p;
-                        total[i] <= amt;
+                        total[i] <= amt31;
                     end
                     else if (i > 0 && !ahead[i-1]) begin
                         occ[i]   <= occ[i-1];
@@ -60,7 +62,7 @@ module level_array #(
                     end
                 end
                 else if (!any_zero) begin                         // subtract, level survives
-                    if (match[i]) total[i] <= total[i] - amt;
+                    if (match[i]) total[i] <= total[i] - amt31;
                 end
                 else begin                                        // subtract, level empties
                     if (!ahead[i]) begin
