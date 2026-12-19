@@ -56,6 +56,8 @@ dkms.conf
 
 # My additions
 c/orderbook
+c/orderbook_bench
+c/bench.bin
 .DS_Store
 !tests/*.out
 !tests/*.hex
